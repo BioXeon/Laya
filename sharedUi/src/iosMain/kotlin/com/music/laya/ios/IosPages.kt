@@ -298,6 +298,7 @@ internal fun IosSongMenu(
     onAddToQueue: () -> Unit,
     onStartRadio: (() -> Unit)? = null,
     onStartAudiusRadio: (() -> Unit)? = null,
+    onStartMixedRadio: (() -> Unit)? = null,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     /** Null hides the row (signed out). */
@@ -367,6 +368,7 @@ internal fun IosSongMenu(
             onAddToPlaylist?.let { Action(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(Res.string.add_to_playlist), it) }
             onRemoveFromHistory?.let { Action(Icons.Rounded.History, stringResource(Res.string.remove_from_history), it) }
             DownloadRow(song)
+            onStartMixedRadio?.let { Action(Icons.Rounded.Radio, "Start mixed radio", it) }
             onStartRadio?.let { Action(Icons.Rounded.Radio, "Start radio", it) }
             onStartAudiusRadio?.let { Action(Icons.Rounded.Radio, "Start Audius radio", it) }
             Action(Icons.AutoMirrored.Rounded.PlaylistPlay, stringResource(Res.string.play_next), onPlayNext)
