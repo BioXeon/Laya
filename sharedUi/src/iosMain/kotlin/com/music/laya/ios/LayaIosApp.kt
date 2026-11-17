@@ -1519,6 +1519,7 @@ fun LayaIosApp(engine: AudioEngine, onStatusBarLight: (Boolean) -> Unit = {}) {
                             onDismiss = { menuSong = null },
                             onPlayNext = { player.playNext(m) },
                             onAddToQueue = { player.addToQueue(m) },
+                            onStartRadio = { player.startRadio(m) },
                             // Pushed over whatever is under the player, which closes so the page is seen.
                             onOpenAlbum = { sheetMotion.close(); openDetail(it, m.albumName ?: m.title, m.artist, m.thumbnailUrl, BrowseType.ALBUM) },
                             onOpenArtist = { sheetMotion.close(); openDetail(it, m.artist, artistLabel, null, BrowseType.ARTIST) },
