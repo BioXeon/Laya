@@ -82,6 +82,7 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import com.music.laya.sharedui.resources.Res
 import com.music.laya.sharedui.resources.cant_cast_track
+import com.music.laya.sharedui.resources.couldnt_load_tracks
 import com.music.laya.sharedui.resources.couldnt_play_song
 import com.music.laya.sharedui.resources.no_better_copy
 import com.music.laya.sharedui.resources.switch_to_youtube_failed
@@ -466,7 +467,7 @@ class IosPlayer(private val engine: AudioEngine, private val scope: CoroutineSco
             val related = if (source != null) source(song)
             else YtMusicRepository.radio(youtubeSeedFor(song) ?: song.videoId).getOrNull()
             val extra = related?.let { QueueBuilder.extend(listOf(song.asQueueEntry(QueueTier.CONTEXT)), it, MAX_RADIO) }
-            if (extra.isNullOrEmpty()) return@launch IosPlayerHost.showMessage("Couldn't load tracks")
+            if (extra.isNullOrEmpty()) return@launch IosPlayerHost.showMessage(Res.string.couldnt_load_tracks)
             val tail = extra.map { it.asQueueEntry(QueueTier.AUTOPLAY) }
             if (this@IosPlayer.song?.videoId == song.videoId && index in queue.indices) {
                 queue = queue.take(index + 1) + tail

@@ -961,4 +961,8 @@
     <string name="lossless_renew_failed_body">Couldn’t renew it automatically. It ends in %1$d min; tap to try again.</string>
     <string name="lossless_renewed_until">%1$s renewed until %2$s</string>
     <string name="lossless_renew_failed">Couldn’t renew %1$s. Renew it yourself from the addon.</string>
+    <string name="start_radio">Start radio</string>
+    <string name="start_mixed_radio">Start mixed radio</string>
+    <string name="start_audius_radio">Start Audius radio</string>
+    <string name="couldnt_load_tracks">Couldn\'t load tracks</string>
 </resources>
