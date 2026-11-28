@@ -82,6 +82,7 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import com.music.laya.sharedui.resources.Res
 import com.music.laya.sharedui.resources.cant_cast_track
+import com.music.laya.sharedui.resources.couldnt_load_tracks
 import com.music.laya.sharedui.resources.couldnt_play_song
 import com.music.laya.sharedui.resources.no_better_copy
 import com.music.laya.sharedui.resources.switch_to_youtube_failed
@@ -94,6 +95,8 @@ private const val MAX_RECOVERIES = 3
 
 /** Most AutoPlay tracks queued ahead at once, same as Android's MAX_QUEUED_AUTOPLAY. */
 private const val MAX_AUTOPLAY = 10
+/** Tracks a started radio queues. */
+private const val MAX_RADIO = 24
 
 /** How long a source ranked above YouTube gets before a track starts on YouTube regardless (Android's SUBSTITUTE_TIMEOUT_MS). */
 private const val SUBSTITUTE_TIMEOUT_MS = 20_000L
@@ -454,6 +457,30 @@ class IosPlayer(private val engine: AudioEngine, private val scope: CoroutineSco
         position.report(ms)
     }
 
+    /**
+     * Start radio: a station off [song], like Android's. Playing it already keeps it going and replaces what follows;
+     * any other track starts the station. Nothing changes until the tracks are loaded.
+     */
+    fun startRadio(song: Song, source: (suspend (Song) -> List<Song>?)? = null) {
+        if (locked()) return
+        scope.launch {
+            val related = if (source != null) source(song)
+            else YtMusicRepository.radio(youtubeSeedFor(song) ?: song.videoId).getOrNull()
+            val extra = related?.let { QueueBuilder.extend(listOf(song.asQueueEntry(QueueTier.CONTEXT)), it, MAX_RADIO) }
+            if (extra.isNullOrEmpty()) return@launch IosPlayerHost.showMessage(Res.string.couldnt_load_tracks)
+            val tail = extra.map { it.asQueueEntry(QueueTier.AUTOPLAY) }
+            if (this@IosPlayer.song?.videoId == song.videoId && index in queue.indices) {
+                queue = queue.take(index + 1) + tail
+                queueChanged()
+                party.onLocalIntent()
+            } else {
+                play(listOf(song), 0)
+                queue = queue.take(1) + tail
+                queueChanged()
+            }
+        }
+    }
+
     fun playNext(song: Song) = enqueue(song, next = true)
     fun addToQueue(song: Song) = enqueue(song, next = false)
 
@@ -689,6 +716,10 @@ class IosPlayer(private val engine: AudioEngine, private val scope: CoroutineSco
         }
         // Reverted by hand: YouTube's own audio, whatever the track was queued from, until "Upgrade quality".
         if (IosOriginalVersion.isPinned(song.videoId)) youtubeSeedFor(song)?.let { return youtube(it) }
+        if (IosAudius.isAudius(song)) {
+            val url = IosAudius.streamUrl(song) ?: error("Audius couldn't serve ${song.title}")
+            return Opened(url, emptyMap(), "audio/mpeg", -1L, "Audius")
+        }
         val target = TrackMatcher.targetOf(song)
         SourceRegistry.parseTrackKey(song.videoId)?.let { (configId, trackId) ->
             // Addon rows play as the row the listener picked, never its Atmos sibling or YouTube's copy (MIX_PARAM).
