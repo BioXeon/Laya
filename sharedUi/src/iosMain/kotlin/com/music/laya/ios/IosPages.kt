@@ -194,6 +194,8 @@ import com.music.laya.sharedui.resources.open_album
 import com.music.laya.sharedui.resources.open_artist
 import com.music.laya.sharedui.resources.play_next
 import com.music.laya.sharedui.resources.start_radio
+import com.music.laya.sharedui.resources.start_mixed_radio
+import com.music.laya.sharedui.resources.start_audius_radio
 import com.music.laya.sharedui.resources.remove_from_liked
 import com.music.laya.sharedui.resources.revert_to_original
 import com.music.laya.sharedui.resources.share
@@ -337,7 +339,10 @@ internal fun IosSongMenu(
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
-    onStartRadio: () -> Unit,
+    /** Null hides the row (Audius tracks have no YouTube station). */
+    onStartRadio: (() -> Unit)?,
+    onStartMixedRadio: (() -> Unit)? = null,
+    onStartAudiusRadio: (() -> Unit)? = null,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     /** Null hides the row (signed out). */
@@ -409,7 +414,9 @@ internal fun IosSongMenu(
             IosMenuSeparator()
         }
         DownloadRow(song, isOffline)
-        Action(Icons.Rounded.Radio, stringResource(Res.string.start_radio), onStartRadio)
+        onStartMixedRadio?.let { Action(Icons.Rounded.Radio, stringResource(Res.string.start_mixed_radio), it) }
+        onStartRadio?.let { Action(Icons.Rounded.Radio, stringResource(Res.string.start_radio), it) }
+        onStartAudiusRadio?.let { Action(Icons.Rounded.Radio, stringResource(Res.string.start_audius_radio), it) }
         Action(Icons.AutoMirrored.Rounded.PlaylistPlay, stringResource(Res.string.play_next), onPlayNext)
         Action(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(Res.string.add_to_queue), onAddToQueue)
         when (val id = song.albumId) {

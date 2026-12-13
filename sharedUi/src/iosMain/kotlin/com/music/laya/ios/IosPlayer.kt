@@ -475,14 +475,15 @@ class IosPlayer(private val engine: AudioEngine, private val scope: CoroutineSco
      * Starts the station YouTube Music builds around [song], as Android's song menu does. The radio is
      * fetched before the queue is touched, so a failed request leaves what was playing alone. When [song]
      * is already playing it keeps playing and the station replaces the queue around it.
+     * [source] swaps in another station (Audius, mixed) for YouTube Music's.
      */
-    fun startRadio(song: Song) {
+    fun startRadio(song: Song, source: (suspend (Song) -> List<Song>?)? = null) {
         val about = song.videoId
         if (locked()) return TrackLog.w("Laya", "radio: refused, party controls are locked", about = about)
         TrackLog.d("Laya", "radio: starting on '${song.title}' (queue ${queue.size}, index $index)", about = about)
         scope.launch {
-            val seed = youtubeSeedFor(song) ?: song.videoId
-            val fetched = YtMusicRepository.radio(seed)
+            val seed = if (source == null) youtubeSeedFor(song) ?: song.videoId else song.videoId
+            val fetched = if (source == null) YtMusicRepository.radio(seed) else runCatching { source(song).orEmpty() }
             fetched.exceptionOrNull()?.let { TrackLog.w("Laya", "radio: fetch for $seed failed: ${it.message}", about = about) }
             val related = fetched.getOrNull()
                 .orEmpty().filterNot { it.videoId == song.videoId }.take(INITIAL_RADIO_TRACKS)
@@ -742,6 +743,10 @@ class IosPlayer(private val engine: AudioEngine, private val scope: CoroutineSco
         }
         // Reverted by hand: YouTube's own audio, whatever the track was queued from, until "Upgrade quality".
         if (IosOriginalVersion.isPinned(song.videoId)) youtubeSeedFor(song)?.let { return youtube(it) }
+        if (IosAudius.isAudius(song)) {
+            val url = IosAudius.streamUrl(song) ?: error("Audius couldn't serve ${song.title}")
+            return Opened(url, emptyMap(), "audio/mpeg", -1L, "Audius")
+        }
         val target = TrackMatcher.targetOf(song)
         SourceRegistry.parseTrackKey(song.videoId)?.let { (configId, trackId) ->
             // Addon rows play as the row the listener picked, never its Atmos sibling or YouTube's copy (MIX_PARAM).
