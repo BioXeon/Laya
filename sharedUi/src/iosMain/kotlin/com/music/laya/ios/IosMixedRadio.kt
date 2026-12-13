@@ -1,5 +1,6 @@
 package com.music.laya.ios
 
+import com.music.laya.data.TrackLog
 import com.music.laya.data.YtMusicRepository
 import com.music.laya.data.model.SearchFilter
 import com.music.laya.data.model.SearchResult
@@ -11,9 +12,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.encodeURLParameter
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -38,9 +42,11 @@ internal object IosMixedRadio {
 
     /** Added to a rank before it is inverted; the standard RRF constant. */
     private const val RRF_K = 60.0
-    /** One source's share of the vote, so YouTube Music (the best) counts a little more than the others. */
-    private const val YT_WEIGHT = 1.5
+    /** YouTube Music's share of the vote against 1.0 for the others. Much above 1.1, its own tail outranks every single-source find. */
+    private const val YT_WEIGHT = 1.1
     private const val SOURCE_TIMEOUT_MS = 12_000L
+    private const val RETRY_DELAY_MS = 1_200L
+    private const val ATTEMPTS = 4
     private const val DEEZER_RESOLVE = 12
     private const val SIMILAR_ARTISTS = 6
 
@@ -52,9 +58,22 @@ internal object IosMixedRadio {
 
     private fun key(artist: String, title: String) = norm(artist) + "|" + norm(title)
 
-    private suspend fun getJson(url: String): JsonElement? = runCatching {
-        json.parseToJsonElement(client.get(url) { header("User-Agent", "Laya/1.0 (iOS)") }.bodyAsText())
-    }.getOrNull()
+    /** MusicBrainz often answers 503 when it is busy, so a failed request is tried again within the source timeout. */
+    private suspend fun getJson(url: String): JsonElement? {
+        repeat(ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(RETRY_DELAY_MS)
+            try {
+                val response = client.get(url) { header("User-Agent", "Laya/1.0 (iOS)") }
+                if (response.status.isSuccess()) return json.parseToJsonElement(response.bodyAsText())
+                TrackLog.w("Laya", "mixed radio: ${url.substringBefore('?')} answered ${response.status.value}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TrackLog.w("Laya", "mixed radio: ${url.substringBefore('?')} failed: ${e.message}")
+            }
+        }
+        return null
+    }
 
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
 
@@ -71,12 +90,30 @@ internal object IosMixedRadio {
         else songs.firstOrNull { it.artist.equals(artist, ignoreCase = true) } ?: songs.firstOrNull()
     }
 
-    /** Deezer's radio for the seed's artist as (artist, title) pairs; the seed is looked up by name, no key needed. */
-    private suspend fun deezer(seed: Song): List<Pair<String, String>> {
-        val q = "artist:\"${seed.artist}\" track:\"${seed.title}\"".encodeURLParameter()
+    /** The first of a credit like "A, B & C": the other services file a track under one artist. */
+    private fun leadArtist(artist: String) =
+        artist.split(Regex(",| & | feat\\.? | ft\\.? ", RegexOption.IGNORE_CASE)).first().trim()
+
+    /**
+     * Deezer's id for the seed's artist, looked up by name, no key needed. Its fielded track search misses
+     * tracks it does have, so the artist search is the fallback, and only an exact name is taken from it.
+     */
+    private suspend fun deezerArtistId(seed: Song): String? {
+        val artist = leadArtist(seed.artist)
+        val q = "artist:\"$artist\" track:\"${seed.title}\"".encodeURLParameter()
         val hit = (getJson("https://api.deezer.com/search?q=$q&limit=1")?.jsonObject?.get("data") as? JsonArray)
-            ?.firstOrNull()?.jsonObject ?: return emptyList()
-        val artistId = hit["artist"]?.jsonObject?.str("id") ?: return emptyList()
+            ?.firstOrNull()?.jsonObject
+        hit?.get("artist")?.jsonObject?.str("id")?.let { return it }
+        return (getJson("https://api.deezer.com/search/artist?q=${artist.encodeURLParameter()}&limit=5")
+            ?.jsonObject?.get("data") as? JsonArray)
+            ?.map { it.jsonObject }
+            ?.firstOrNull { norm(it.str("name").orEmpty()) == norm(artist) }
+            ?.str("id")
+    }
+
+    /** Deezer's radio for the seed's artist as (artist, title) pairs. */
+    private suspend fun deezer(seed: Song): List<Pair<String, String>> {
+        val artistId = deezerArtistId(seed) ?: return emptyList()
         return (getJson("https://api.deezer.com/artist/$artistId/radio?limit=40")?.jsonObject?.get("data") as? JsonArray)
             .orEmpty().mapNotNull { e ->
                 val o = e.jsonObject
@@ -86,7 +123,7 @@ internal object IosMixedRadio {
 
     /** Artists ListenBrainz's listeners play alongside the seed's artist, by MusicBrainz id. */
     private suspend fun listenBrainz(seed: Song): List<String> {
-        val q = "artist:\"${seed.artist}\"".encodeURLParameter()
+        val q = "artist:\"${leadArtist(seed.artist)}\"".encodeURLParameter()
         val mbid = ((getJson("https://musicbrainz.org/ws/2/artist?query=$q&fmt=json&limit=1")
             ?.jsonObject?.get("artists") as? JsonArray)?.firstOrNull()?.jsonObject)?.str("id") ?: return emptyList()
         val algo = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
@@ -117,11 +154,17 @@ internal object IosMixedRadio {
         }
 
         // ListenBrainz's artists: one song each, the way YouTube Music ranks them for the artist.
-        lb.await().map { name -> async { name to resolve(name, null) } }.awaitAll().forEachIndexed { i, (_, song) ->
+        val similar = lb.await()
+        similar.map { name -> async { name to resolve(name, null) } }.awaitAll().forEachIndexed { i, (_, song) ->
             if (song != null) vote(i * 3, 1.0, song.artist, song.title, song)
         }
 
         val seedKey = key(seed.artist, seed.title)
+        TrackLog.d(
+            "Laya",
+            "mixed radio: youtube ${yt.await().size}, deezer ${deezerPairs.size}, listenbrainz artists ${similar.size}",
+            about = seed.videoId,
+        )
         cands.entries.filter { it.key != seedKey && it.value.song != null }
             .sortedByDescending { it.value.score }
             .map { it.value.song!! }
