@@ -1118,4 +1118,6 @@
     <string name="delete_spotify_playlist_question">Удалить «%1$s»? Плейлист будет удалён из вашего аккаунта Spotify.</string>
     <string name="add_songs">Добавить треки</string>
     <string name="search_for_songs">Поиск треков</string>
+    <string name="start_mixed_radio">Запустить смешанное радио</string>
+    <string name="start_audius_radio">Запустить радио Audius</string>
 </resources>
